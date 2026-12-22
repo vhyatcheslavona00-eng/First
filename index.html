@@ -530,6 +530,16 @@
     }
     .hero-bg-drift-l { animation: bgDriftLeft 10s ease-in-out infinite; }
     .hero-bg-drift-r { animation: bgDriftRight 10s ease-in-out infinite; }
+    /* Guest Mode: sembunyikan seluruh tampilan editor saat link undangan dibuka tamu */
+    body.guest-mode #view-dashboard,
+    body.guest-mode #btn-inv-back,
+    body.guest-mode #btn-inv-edit-foto,
+    body.guest-mode #btn-inv-edit-musik,
+    body.guest-mode #btn-footer-back,
+    body.guest-mode #btn-fab-preview,
+    body.guest-mode .editor-only-share {
+      display: none !important;
+    }
   </style>
 </head>
 <body>
@@ -1032,13 +1042,112 @@
     };
 
     const STORAGE_KEY = 'nusantara_wedding_3d_state_v1';
-    let state = loadState();
 
-    // Check URL query parameters (?to=Nama+Tamu)
+    function encodeShareState(st) {
+      try {
+        const c = st.couple || {};
+        const compact = {
+          t: st.themeId || 'jawa',
+          m: (st.music && st.music.id) ? st.music.id : 'jawa',
+          a: st.appearance || {},
+          c: {
+            gf: c.groomFull, gs: c.groomShort, gp: c.groomParents,
+            bf: c.brideFull, bs: c.brideShort, bp: c.brideParents,
+            fn: c.familyName,
+            ad: c.akadDate, at: c.akadTime,
+            rd: c.resepsiDate, rt: c.resepsiTime,
+            vn: c.venueName, va: c.venueAddress, ml: c.mapsLink,
+            sv: c.sameVenue,
+            rvn: c.resepsiVenueName, rva: c.resepsiVenueAddress, rml: c.resepsiMapsLink,
+            oq: c.openingQuote,
+            ls: Array.isArray(c.loveStory) ? c.loveStory : [],
+            gi: Array.isArray(c.gifts) ? c.gifts : []
+          }
+        };
+        const json = JSON.stringify(compact);
+        const bytes = new TextEncoder().encode(json);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function decodeShareState(encoded) {
+      try {
+        let b64 = (encoded || '').replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const json = new TextDecoder().decode(bytes);
+        const d = JSON.parse(json);
+        if (!d || typeof d !== 'object') return null;
+        return d;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function applyCompactShareState(targetState, d) {
+      if (!d) return;
+      if (d.t && THEMES[d.t]) targetState.themeId = d.t;
+      if (d.m && targetState.music) targetState.music.id = d.m;
+      if (d.a && typeof d.a === 'object') Object.assign(targetState.appearance, d.a);
+      if (d.c && typeof d.c === 'object') {
+        const c = d.c, tc = targetState.couple;
+        if (c.gf !== undefined) tc.groomFull = c.gf;
+        if (c.gs !== undefined) tc.groomShort = c.gs;
+        if (c.gp !== undefined) tc.groomParents = c.gp;
+        if (c.bf !== undefined) tc.brideFull = c.bf;
+        if (c.bs !== undefined) tc.brideShort = c.bs;
+        if (c.bp !== undefined) tc.brideParents = c.bp;
+        if (c.fn !== undefined) tc.familyName = c.fn;
+        if (c.ad !== undefined) tc.akadDate = c.ad;
+        if (c.at !== undefined) tc.akadTime = c.at;
+        if (c.rd !== undefined) tc.resepsiDate = c.rd;
+        if (c.rt !== undefined) tc.resepsiTime = c.rt;
+        if (c.vn !== undefined) tc.venueName = c.vn;
+        if (c.va !== undefined) tc.venueAddress = c.va;
+        if (c.ml !== undefined) tc.mapsLink = c.ml;
+        if (c.sv !== undefined) tc.sameVenue = c.sv;
+        if (c.rvn !== undefined) tc.resepsiVenueName = c.rvn;
+        if (c.rva !== undefined) tc.resepsiVenueAddress = c.rva;
+        if (c.rml !== undefined) tc.resepsiMapsLink = c.rml;
+        if (c.oq !== undefined) tc.openingQuote = c.oq;
+        if (Array.isArray(c.ls)) tc.loveStory = c.ls;
+        if (Array.isArray(c.gi)) tc.gifts = c.gi;
+      }
+    }
+
+    const HAS_BAKED_STATE = typeof window.__BAKED_INVITATION_STATE__ === 'object' && window.__BAKED_INVITATION_STATE__ !== null;
+    const URL_PARAMS = (() => {
+      try { return new URLSearchParams(window.location.search); } catch (e) { return new URLSearchParams(); }
+    })();
+    const HASH_INV_MATCH = (() => {
+      try { return (window.location.hash || '').match(/inv=([^&]+)/); } catch (e) { return null; }
+    })();
+    const IS_GUEST_MODE = Boolean(
+      window.__LOCKED_GUEST_MODE__ === true ||
+      HAS_BAKED_STATE ||
+      URL_PARAMS.get('mode') === 'guest' ||
+      URL_PARAMS.get('view') === '1' ||
+      HASH_INV_MATCH
+    );
+
+    let state = HAS_BAKED_STATE
+      ? deepMerge(structuredClone(DEFAULT_STATE), window.__BAKED_INVITATION_STATE__)
+      : (IS_GUEST_MODE ? structuredClone(DEFAULT_STATE) : loadState());
+
+    if (HASH_INV_MATCH && HASH_INV_MATCH[1]) {
+      applyCompactShareState(state, decodeShareState(HASH_INV_MATCH[1]));
+    }
+
+    // Check URL query parameters (?to=Nama+Tamu&theme=...)
     try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('to')) state.guestName = params.get('to');
-      if (params.get('theme') && THEMES[params.get('theme')]) state.themeId = params.get('theme');
+      if (URL_PARAMS.get('to')) state.guestName = URL_PARAMS.get('to');
+      if (URL_PARAMS.get('theme') && THEMES[URL_PARAMS.get('theme')]) state.themeId = URL_PARAMS.get('theme');
     } catch (e) {}
 
     function loadState() {
@@ -1064,6 +1173,7 @@
     }
 
     function saveState(showFeedback = true) {
+      if (IS_GUEST_MODE) return;
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         if (showFeedback) showToast('Perubahan berhasil disimpan!', 'success');
@@ -1205,9 +1315,12 @@
       }
       try {
         const u = new URL(base);
+        u.searchParams.set('mode', 'guest');
         const guest = (state.guestName || '').trim();
         if (guest) u.searchParams.set('to', guest);
         if (state.themeId) u.searchParams.set('theme', state.themeId);
+        const encoded = (!HAS_BAKED_STATE) ? encodeShareState(state) : '';
+        u.hash = encoded ? ('inv=' + encoded) : '';
         return {
           url: u.toString(),
           base,
@@ -1222,6 +1335,31 @@
 
     function getInvitationUrl() {
       return getInvitationUrlInfo().url;
+    }
+
+    function exportGuestHtml() {
+      try {
+        const rawHtml = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        const safeJson = JSON.stringify(state).replace(/<\/script/gi, '<\\/script');
+        const inject = `<script>window.__LOCKED_GUEST_MODE__=true;window.__BAKED_INVITATION_STATE__=${safeJson};<\/script>`;
+        const marker = '<script>';
+        const idx = rawHtml.lastIndexOf(marker);
+        const finalHtml = idx !== -1
+          ? rawHtml.slice(0, idx) + inject + '\n  ' + rawHtml.slice(idx)
+          : rawHtml.replace('</body>', inject + '\n</body>');
+        const blob = new Blob([finalHtml], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'index.html';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('File index.html undangan jadi berhasil diunduh! Unggah file ini ke GitHub Pages / Netlify agar foto, musik & semua editan tampil permanen tanpa dashboard.', 'success');
+      } catch (e) {
+        showToast('Gagal mengekspor HTML undangan jadi.', 'error');
+      }
     }
 
     function getShareShortText() {
@@ -2184,6 +2322,7 @@ Merupakan suatu kehormatan bagi kami apabila Anda berkenan hadir.`;
     }
 
     function returnToDashboard() {
+      if (IS_GUEST_MODE) return;
       clearIntroTimers();
       if (countdownTimer) clearInterval(countdownTimer);
       if (slideshowTimer) clearInterval(slideshowTimer);
@@ -3596,7 +3735,7 @@ Merupakan suatu kehormatan bagi kami apabila Anda berkenan hadir.`;
 
       container.innerHTML = `
         <div class="glass-dark rounded-2xl p-5 space-y-4">
-          <div>
+          <div class="editor-only-share">
             <label class="nus-label">URL Publik Undangan (HTTPS)</label>
             <div class="flex gap-2">
               <input data-input-public-url type="url" class="nus-input font-mono text-xs" value="${escapeHtml(state.publicBaseUrl || (share.source === 'current' ? share.base : ''))}" placeholder="https://namaundangan.netlify.app/undangan.html" />
@@ -3640,6 +3779,15 @@ Merupakan suatu kehormatan bagi kami apabila Anda berkenan hadir.`;
             <label class="nus-label">Format Pesan Otomatis WhatsApp</label>
             <textarea readonly rows="7" class="nus-input text-xs leading-relaxed">${escapeHtml(waMsg)}</textarea>
             <button data-copy-wa class="outline-gold-btn mt-2 px-4 py-2 rounded-xl text-xs">Salin Pesan WhatsApp</button>
+          </div>
+
+          <div class="editor-only-share pt-3 border-t border-amber-500/15">
+            <button data-export-guest-html class="w-full py-2.5 px-4 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-100 text-xs font-semibold transition">
+              Unduh File Undangan Jadi (index.html) — Foto, Musik &amp; Editan Permanen
+            </button>
+            <p class="text-[11px] text-amber-200/60 mt-1.5 leading-relaxed">
+              Setiap link bagikan di atas sudah otomatis membuka <strong>tampilan undangan jadi</strong> (bukan editor) lengkap dengan nama, tanggal, lokasi &amp; tema yang Anda edit. Untuk menyertakan <strong>foto &amp; musik unggahan sendiri</strong> secara permanen, unduh file <code>index.html</code> ini lalu ganti file lama di GitHub Pages Anda.
+            </p>
           </div>
 
           <div class="flex items-center gap-4 pt-3 border-t border-amber-500/15">
@@ -3693,6 +3841,8 @@ Merupakan suatu kehormatan bagi kami apabila Anda berkenan hadir.`;
         navigator.share({ title: share.title, text: share.shortText, url: share.url }).catch(() => {});
       });
 
+      const exportBtn = container.querySelector('[data-export-guest-html]');
+      if (exportBtn) exportBtn.addEventListener('click', exportGuestHtml);
       const qrEl = container.querySelector('[data-qr-share]');
       if (share.isPublic) {
         renderQrInto(qrEl, url, 96);
@@ -3705,9 +3855,19 @@ Merupakan suatu kehormatan bagi kami apabila Anda berkenan hadir.`;
     // 9. GLOBAL EVENT LISTENERS & INITIALIZATION
     // =========================================================================
     document.addEventListener('DOMContentLoaded', () => {
-      renderDashboardNav();
-      renderDashboardTab();
-      updateStatusPill();
+      if (IS_GUEST_MODE) {
+        document.body.classList.add('guest-mode');
+        const dash = document.getElementById('view-dashboard');
+        if (dash) dash.classList.add('hidden');
+        try {
+          document.title = `The Wedding of ${state.couple.groomShort} & ${state.couple.brideShort}`;
+        } catch (e) {}
+        start3DIntro();
+      } else {
+        renderDashboardNav();
+        renderDashboardTab();
+        updateStatusPill();
+      }
 
       // Mobile menu toggle
       document.getElementById('btn-mobile-menu').addEventListener('click', () => {
